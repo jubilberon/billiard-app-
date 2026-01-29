@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>터치 스트로크 프로토타입 v1</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    font-family: 'Segoe UI', sans-serif;
+    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+    min-height: 100vh;
+    color: #fff;
+    overflow: hidden;
+    touch-action: none;
+}
+.container {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    padding: 10px;
+}
+.header {
+    text-align: center;
+    padding: 10px;
+    background: rgba(255,255,255,0.1);
+    border-radius: 10px;
+    margin-bottom: 10px;
+}
+.header h1 { font-size: 1.2em; margin-bottom: 5px; }
+.header p { font-size: 0.8em; color: #aaa; }
+
+.game-area {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.table-container {
+    flex: 1;
+    background: rgba(0,0,0,0.3);
+    border-radius: 15px;
+    position: relative;
+    overflow: hidden;
+}
+#gameCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.stroke-zone {
+    height: 180px;
+    background: linear-gradient(180deg, rgba(255,102,0,0.1) 0%, rgba(255,102,0,0.3) 100%);
+    border: 3px dashed #ff6600;
+    border-radius: 15px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.stroke-zone::before {
+    content: '↕ 여기서 스트로크';
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 0.8em;
+    color: #ff6600;
+    opacity: 0.7;
+}
+.stroke-guide {
+    width: 80%;
+    height: 4px;
+    background: rgba(255,255,255,0.2);
+    border-radius: 2px;
+    position: relative;
+}
+.stroke-guide::before,
+.stroke-guide::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 20px;
+    height: 20px;
+    border: 2px solid rgba(255,255,255,0.3);
+    border-radius: 50%;
+}
+.stroke-guide::before { left: -10px; }
+.stroke-guide::after { right: -10px; }
+
+#strokeIndicator {
+    position: absolute;
+    width: 50px;
+    height: 50px;
+    background: radial-gradient(circle, #ff6600, #ff3300);
+    border: 3px solid #fff;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.1s;
+    box-shadow: 0 0 20px rgba(255,102,0,0.5);
+}
+#strokeIndicator.active {
+    opacity: 1;
+}
+
+.info-panel {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    padding: 10px;
+    background: rgba(255,255,255,0.1);
+    border-radius: 10px;
+}
+.info-box {
+    text-align: center;
+    padding: 8px;
+    background: rgba(0,0,0,0.3);
+    border-radius: 8px;
+}
+.info-box .label {
+    font-size: 0.7em;
+    color: #888;
+    margin-bottom: 3px;
+}
+.info-box .value {
+    font-size: 1.2em;
+    font-weight: bold;
+    color: #4fc3f7;
+}
+.info-box .value.power { color: #ff6600; }
+.info-box .value.ready { color: #4caf50; }
+
+.power-bar-container {
+    padding: 10px;
+    background: rgba(255,255,255,0.1);
+    border-radius: 10px;
+}
+.power-bar-label {
+    font-size: 0.8em;
+    color: #aaa;
+    margin-bottom: 5px;
+    display: flex;
+    justify-content: space-between;
+}
+.power-bar {
+    height: 20px;
+    background: rgba(0,0,0,0.3);
+    border-radius: 10px;
+    overflow: hidden;
+}
+.power-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #4caf50, #ffeb3b, #ff9800, #f44336);
+    border-radius: 10px;
+    transition: width 0.05s;
+}
+
+.status-bar {
+    text-align: center;
+    padding: 10px;
+    background: rgba(0,0,0,0.3);
+    border-radius: 10px;
+    font-size: 0.85em;
+}
+.status-bar.ready { color: #4caf50; }
+.status-bar.stroking { color: #ff6600; }
+.status-bar.shot { color: #f44336; }
+
+.btn-reset {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    padding: 15px 25px;
+    background: linear-gradient(135deg, #667eea, #764ba2);
+    border: none;
+    border-radius: 30px;
+    color: #fff;
+    font-size: 1em;
+    font-weight: bold;
+    cursor: pointer;
+    box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+    z-index: 100;
+}
+</style>
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <h1>🎱 터치 스트로크 프로토타입 v1</h1>
+        <p>아래 주황색 영역에서 ↕ 왔다갔다 후 빠르게 밀어서 샷!</p>
+    </div>
+    
+    <div class="game-area">
+        <!-- 당구대 영역 -->
+        <div class="table-container">
+            <canvas id="gameCanvas"></canvas>
+        </div>
+        
+        <!-- 파워 바 -->
+        <div class="power-bar-container">
+            <div class="power-bar-label">
+                <span>파워</span>
+                <span id="powerPercent">0%</span>
+            </div>
+            <div class="power-bar">
+                <div class="power-fill" id="powerFill"></div>
+            </div>
+        </div>
+        
+        <!-- 정보 패널 -->
+        <div class="info-panel">
+            <div class="info-box">
+                <div class="label">예비동작</div>
+                <div class="value ready" id="swingCount">0회</div>
+            </div>
+            <div class="info-box">
+                <div class="label">스트로크 속도</div>
+                <div class="value power" id="strokeSpeed">0</div>
+            </div>
+            <div class="info-box">
+                <div class="label">거리</div>
+                <div class="value" id="strokeDist">0px</div>
+            </div>
+        </div>
+        
+        <!-- 스트로크 영역 -->
+        <div class="stroke-zone" id="strokeZone">
+            <div class="stroke-guide"></div>
+            <div id="strokeIndicator"></div>
+        </div>
+        
+        <!-- 상태 바 -->
+        <div class="status-bar" id="statusBar">
+            👆 스트로크 영역을 터치하세요
+        </div>
+    </div>
+</div>
+
+<button class="btn-reset" id="btnReset">🔄 리셋</button>
+
+<script>
+// ============================================
+// 🎱 터치 스트로크 엔진 v1
+// ============================================
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const strokeZone = document.getElementById('strokeZone');
+const strokeIndicator = document.getElementById('strokeIndicator');
+
+// 캔버스 크기 설정
+function resizeCanvas() {
+    const container = canvas.parentElement;
+    canvas.width = container.clientWidth;
+    canvas.height = container.clientHeight;
+    draw();
+}
+window.addEventListener('resize', resizeCanvas);
+
+// 게임 상태
+const TABLE_PADDING = 20;
+let tableRect = { x: 0, y: 0, w: 0, h: 0 };
+
+const balls = [
+    { x: 0, y: 0, vx: 0, vy: 0, r: 12, color: '#ffffff' },  // 흰공
+    { x: 0, y: 0, vx: 0, vy: 0, r: 12, color: '#ffcc00' },  // 노란공
+    { x: 0, y: 0, vx: 0, vy: 0, r: 12, color: '#e53935' }   // 빨간공
+];
+
+// 스트로크 상태
+let strokeState = {
+    isActive: false,
+    startY: 0,
+    lastY: 0,
+    lastTime: 0,
+    positions: [],      // {y, time} 기록
+    swingCount: 0,      // 왔다갔다 횟수
+    direction: 0,       // 1: 위로, -1: 아래로
+    maxSpeed: 0,
+    lastDirection: 0
+};
+
+// 공 초기 위치
+function initBalls() {
+    tableRect.x = TABLE_PADDING;
+    tableRect.y = TABLE_PADDING;
+    tableRect.w = canvas.width - TABLE_PADDING * 2;
+    tableRect.h = canvas.height - TABLE_PADDING * 2;
+    
+    balls[0].x = tableRect.x + tableRect.w * 0.7;
+    balls[0].y = tableRect.y + tableRect.h * 0.5;
+    
+    balls[1].x = tableRect.x + tableRect.w * 0.3;
+    balls[1].y = tableRect.y + tableRect.h * 0.3;
+    
+    balls[2].x = tableRect.x + tableRect.w * 0.3;
+    balls[2].y = tableRect.y + tableRect.h * 0.7;
+    
+    balls.forEach(b => { b.vx = 0; b.vy = 0; });
+}
+
+// ============================================
+// 🎨 렌더링
+// ============================================
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    // 당구대 배경
+    ctx.fillStyle = '#2e7d32';
+    ctx.fillRect(tableRect.x, tableRect.y, tableRect.w, tableRect.h);
+    
+    // 테두리
+    ctx.strokeStyle = '#5d4037';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(tableRect.x, tableRect.y, tableRect.w, tableRect.h);
+    
+    // 공 그리기
+    balls.forEach((ball, idx) => {
+        // 그림자
+        ctx.beginPath();
+        ctx.arc(ball.x + 3, ball.y + 3, ball.r, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.fill();
+        
+        // 공
+        const grad = ctx.createRadialGradient(
+            ball.x - 4, ball.y - 4, 2,
+            ball.x, ball.y, ball.r
+        );
+        grad.addColorStop(0, '#fff');
+        grad.addColorStop(1, ball.color);
+        
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+        
+        // 수구 표시
+        if (idx === 0) {
+            ctx.strokeStyle = '#4fc3f7';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+    });
+    
+    // 조준선 (공이 정지 상태일 때)
+    if (Math.abs(balls[0].vx) < 0.1 && Math.abs(balls[0].vy) < 0.1) {
+        ctx.beginPath();
+        ctx.moveTo(balls[0].x, balls[0].y);
+        ctx.lineTo(balls[0].x - 100, balls[0].y);
+        ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+    }
+}
+
+// ============================================
+// 🎯 물리 엔진
+// ============================================
+function update() {
+    const friction = 0.985;
+    
+    balls.forEach(ball => {
+        // 속도 적용
+        ball.x += ball.vx;
+        ball.y += ball.vy;
+        
+        // 마찰
+        ball.vx *= friction;
+        ball.vy *= friction;
+        
+        // 정지
+        if (Math.abs(ball.vx) < 0.05) ball.vx = 0;
+        if (Math.abs(ball.vy) < 0.05) ball.vy = 0;
+        
+        // 벽 충돌
+        if (ball.x - ball.r < tableRect.x) {
+            ball.x = tableRect.x + ball.r;
+            ball.vx *= -0.9;
+        }
+        if (ball.x + ball.r > tableRect.x + tableRect.w) {
+            ball.x = tableRect.x + tableRect.w - ball.r;
+            ball.vx *= -0.9;
+        }
+        if (ball.y - ball.r < tableRect.y) {
+            ball.y = tableRect.y + ball.r;
+            ball.vy *= -0.9;
+        }
+        if (ball.y + ball.r > tableRect.y + tableRect.h) {
+            ball.y = tableRect.y + tableRect.h - ball.r;
+            ball.vy *= -0.9;
+        }
+    });
+    
+    // 공끼리 충돌
+    for (let i = 0; i < balls.length; i++) {
+        for (let j = i + 1; j < balls.length; j++) {
+            const dx = balls[j].x - balls[i].x;
+            const dy = balls[j].y - balls[i].y;
+            const dist = Math.hypot(dx, dy);
+            const minDist = balls[i].r + balls[j].r;
+            
+            if (dist < minDist && dist > 0) {
+                // 충돌 처리
+                const nx = dx / dist;
+                const ny = dy / dist;
+                
+                const overlap = minDist - dist;
+                balls[i].x -= nx * overlap * 0.5;
+                balls[i].y -= ny * overlap * 0.5;
+                balls[j].x += nx * overlap * 0.5;
+                balls[j].y += ny * overlap * 0.5;
+                
+                const v1 = balls[i].vx * nx + balls[i].vy * ny;
+                const v2 = balls[j].vx * nx + balls[j].vy * ny;
+                
+                balls[i].vx += (v2 - v1) * nx * 0.95;
+                balls[i].vy += (v2 - v1) * ny * 0.95;
+                balls[j].vx += (v1 - v2) * nx * 0.95;
+                balls[j].vy += (v1 - v2) * ny * 0.95;
+            }
+        }
+    }
+    
+    draw();
+    requestAnimationFrame(update);
+}
+
+// ============================================
+// 👆 터치/마우스 스트로크 처리
+// ============================================
+
+function getEventY(e) {
+    if (e.touches && e.touches.length > 0) {
+        return e.touches[0].clientY;
+    }
+    return e.clientY;
+}
+
+function startStroke(e) {
+    e.preventDefault();
+    
+    const y = getEventY(e);
+    const rect = strokeZone.getBoundingClientRect();
+    
+    strokeState = {
+        isActive: true,
+        startY: y,
+        lastY: y,
+        lastTime: Date.now(),
+        positions: [{ y: y, time: Date.now() }],
+        swingCount: 0,
+        direction: 0,
+        maxSpeed: 0,
+        lastDirection: 0
+    };
+    
+    strokeIndicator.classList.add('active');
+    strokeIndicator.style.left = '50%';
+    strokeIndicator.style.top = (y - rect.top) + 'px';
+    
+    updateStatus('stroking', '🎯 왔다갔다 예비동작 중...');
+}
+
+function moveStroke(e) {
+    if (!strokeState.isActive) return;
+    e.preventDefault();
+    
+    const y = getEventY(e);
+    const now = Date.now();
+    const rect = strokeZone.getBoundingClientRect();
+    
+    // 위치 기록
+    strokeState.positions.push({ y: y, time: now });
+    if (strokeState.positions.length > 20) {
+        strokeState.positions.shift();
+    }
+    
+    // 이동 방향 감지
+    const dy = y - strokeState.lastY;
+    const newDirection = dy > 3 ? 1 : (dy < -3 ? -1 : strokeState.direction);
+    
+    // 방향 전환 감지 (왔다갔다)
+    if (newDirection !== 0 && strokeState.lastDirection !== 0 && 
+        newDirection !== strokeState.lastDirection) {
+        strokeState.swingCount++;
+        document.getElementById('swingCount').textContent = strokeState.swingCount + '회';
+    }
+    
+    if (newDirection !== 0) {
+        strokeState.lastDirection = newDirection;
+    }
+    strokeState.direction = newDirection;
+    
+    // 속도 계산
+    const dt = now - strokeState.lastTime;
+    if (dt > 0) {
+        const speed = Math.abs(dy) / dt * 10;
+        if (speed > strokeState.maxSpeed) {
+            strokeState.maxSpeed = speed;
+        }
+        
+        document.getElementById('strokeSpeed').textContent = speed.toFixed(1);
+        
+        // 파워 바 업데이트
+        const power = Math.min(100, speed * 3);
+        document.getElementById('powerFill').style.width = power + '%';
+        document.getElementById('powerPercent').textContent = Math.round(power) + '%';
+    }
+    
+    // 거리
+    const dist = Math.abs(y - strokeState.startY);
+    document.getElementById('strokeDist').textContent = Math.round(dist) + 'px';
+    
+    // 인디케이터 이동
+    strokeIndicator.style.top = Math.max(0, Math.min(rect.height, y - rect.top)) + 'px';
+    
+    strokeState.lastY = y;
+    strokeState.lastTime = now;
+}
+
+function endStroke(e) {
+    if (!strokeState.isActive) return;
+    e.preventDefault();
+    
+    strokeIndicator.classList.remove('active');
+    
+    // 최종 속도 계산 (마지막 5개 포인트)
+    const recent = strokeState.positions.slice(-5);
+    let finalSpeed = 0;
+    
+    if (recent.length >= 2) {
+        const first = recent[0];
+        const last = recent[recent.length - 1];
+        const dy = last.y - first.y;
+        const dt = last.time - first.time;
+        
+        if (dt > 0) {
+            finalSpeed = Math.abs(dy) / dt * 10;
+        }
+    }
+    
+    // 샷 실행 조건: 예비동작 1회 이상 + 속도 충분
+    if (strokeState.swingCount >= 1 && finalSpeed > 2) {
+        executeShot(finalSpeed, strokeState.swingCount);
+    } else if (finalSpeed > 5) {
+        // 예비동작 없이 빠른 샷
+        executeShot(finalSpeed * 0.7, 0);
+    } else {
+        updateStatus('ready', '⚠️ 더 세게! 왔다갔다 후 밀어주세요');
+    }
+    
+    strokeState.isActive = false;
+}
+
+function executeShot(speed, swings) {
+    // 파워 계산 (예비동작 보너스)
+    const swingBonus = 1 + swings * 0.1;
+    const power = Math.min(25, speed * 1.5 * swingBonus);
+    
+    // 수구에 힘 적용 (왼쪽으로)
+    balls[0].vx = -power;
+    balls[0].vy = (Math.random() - 0.5) * power * 0.3;
+    
+    const msg = swings > 0 
+        ? `🎯 샷! 파워: ${Math.round(power * 4)}% (예비 ${swings}회 보너스!)`
+        : `💨 퀵샷! 파워: ${Math.round(power * 4)}%`;
+    
+    updateStatus('shot', msg);
+    
+    // 리셋
+    setTimeout(() => {
+        document.getElementById('swingCount').textContent = '0회';
+        document.getElementById('strokeSpeed').textContent = '0';
+        document.getElementById('strokeDist').textContent = '0px';
+        document.getElementById('powerFill').style.width = '0%';
+        document.getElementById('powerPercent').textContent = '0%';
+        updateStatus('ready', '👆 스트로크 영역을 터치하세요');
+    }, 1500);
+}
+
+function updateStatus(state, msg) {
+    const bar = document.getElementById('statusBar');
+    bar.className = 'status-bar ' + state;
+    bar.textContent = msg;
+}
+
+// 이벤트 리스너
+strokeZone.addEventListener('touchstart', startStroke, { passive: false });
+strokeZone.addEventListener('touchmove', moveStroke, { passive: false });
+strokeZone.addEventListener('touchend', endStroke, { passive: false });
+strokeZone.addEventListener('touchcancel', endStroke, { passive: false });
+
+// 마우스 지원 (PC 테스트용)
+strokeZone.addEventListener('mousedown', startStroke);
+window.addEventListener('mousemove', moveStroke);
+window.addEventListener('mouseup', endStroke);
+
+// 리셋 버튼
+document.getElementById('btnReset').addEventListener('click', () => {
+    initBalls();
+    draw();
+    updateStatus('ready', '🔄 리셋 완료! 스트로크 영역을 터치하세요');
+});
+
+// 초기화
+resizeCanvas();
+initBalls();
+update();
+
+console.log('🎱 터치 스트로크 프로토타입 v1 로드 완료!');
+console.log('📱 모바일: 터치로 스트로크');
+console.log('🖥️ PC: 마우스 드래그로 테스트');
+</script>
+</body>
+</html>
